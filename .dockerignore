@@ -1,0 +1,25 @@
+# Git
+.git
+.gitignore
+
+# IDE
+.idea
+.vscode
+*.swp
+
+# Build artifacts
+bin/
+
+# Docs
+docs/
+
+# Docker
+Dockerfile
+docker-compose.yml
+.dockerignore
+
+# README
+README.md
+
+# Logs
+*.log
