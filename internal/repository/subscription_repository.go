@@ -10,8 +10,8 @@ import (
 
 	"subscription-service/internal/domain"
 
-	"github.com/google/uuid"
 	sq "github.com/Masterminds/squirrel"
+	"github.com/google/uuid"
 )
 
 // Ошибки репозитория
@@ -40,24 +40,30 @@ func NewPostgresSubscriptionRepository(db *sql.DB) *PostgresSubscriptionReposito
 }
 
 // Create создает новую подписку
-func (r *PostgresSubscriptionRepository) Create(ctx context.Context, s *domain.Subscription) error {
+// Использую squirrel для построения SQL запроса
+func (r *PostgresSubscriptionRepository) Create(ctx context.Context, subscription *domain.Subscription) error {
 	queryBuilder := sq.
 		Insert("subscriptions").
 		Columns("service_name", "price", "user_id", "start_date", "end_date", "created_at", "updated_at").
-		Values(s.ServiceName, s.Price, s.UserID, s.StartDate, s.EndDate, time.Now(), time.Now()).
-		Suffix("RETURNING id").
+		Values(subscription.ServiceName, subscription.Price, subscription.UserID, subscription.StartDate, subscription.EndDate, time.Now(), time.Now()).
+		Suffix("RETURNING id"). // Возвращаем ID созданной записи
 		PlaceholderFormat(sq.Dollar)
 
+	// ToSql() генерирует SQL запрос и аргументы
 	query, args, err := queryBuilder.ToSql()
 	if err != nil {
+		slog.Error("Failed to build insert query", "error", err)
 		return fmt.Errorf("failed to build insert query: %w", err)
 	}
 
-	if err := r.db.QueryRowContext(ctx, query, args...).Scan(&s.ID); err != nil {
-		return fmt.Errorf("failed to execute insert: %w", err)
+	// Выполняем запрос и получаем ID
+	err = r.db.QueryRowContext(ctx, query, args...).Scan(&subscription.ID)
+	if err != nil {
+		slog.Error("Failed to create subscription", "error", err)
+		return fmt.Errorf("failed to create subscription: %w", err)
 	}
 
-	slog.Info("Subscription created", "id", s.ID)
+	slog.Info("Subscription created", "id", subscription.ID)
 	return nil
 }
 
@@ -66,41 +72,51 @@ func (r *PostgresSubscriptionRepository) GetByID(ctx context.Context, id int) (*
 	query, args, err := sq.
 		Select("id", "service_name", "price", "user_id", "start_date", "end_date", "created_at", "updated_at").
 		From("subscriptions").
-		Where(sq.Eq{"id": id}).
+		Where(sq.Eq{"id": id}). // sq.Eq - это map[string]interface{}, генерирует WHERE id = $1
 		PlaceholderFormat(sq.Dollar).
 		ToSql()
 
 	if err != nil {
+		slog.Error("Failed to build select query", "error", err)
 		return nil, fmt.Errorf("failed to build query: %w", err)
 	}
 
-	sub := &domain.Subscription{}
+	subscription := &domain.Subscription{}
 	err = r.db.QueryRowContext(ctx, query, args...).Scan(
-		&sub.ID, &sub.ServiceName, &sub.Price, &sub.UserID,
-		&sub.StartDate, &sub.EndDate, &sub.CreatedAt, &sub.UpdatedAt,
+		&subscription.ID,
+		&subscription.ServiceName,
+		&subscription.Price,
+		&subscription.UserID,
+		&subscription.StartDate,
+		&subscription.EndDate,
+		&subscription.CreatedAt,
+		&subscription.UpdatedAt,
 	)
 
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
-		return nil, fmt.Errorf("failed to execute query: %w", err)
+		slog.Error("Failed to get subscription", "error", err, "id", id)
+		return nil, fmt.Errorf("failed to get subscription: %w", err)
 	}
 
-	return sub, nil
+	slog.Info("Subscription retrieved", "id", id)
+	return subscription, nil
 }
-
 
 // List получает список подписок с фильтрами
 func (r *PostgresSubscriptionRepository) List(ctx context.Context, filters domain.SubscriptionFilters) ([]*domain.Subscription, error) {
+	// Начинаем строить запрос
 	builder := sq.
 		Select("id", "service_name", "price", "user_id", "start_date", "end_date", "created_at", "updated_at").
 		From("subscriptions").
-		OrderBy("id").
-		Limit(uint64(filters.Limit)).
-		Offset(uint64(filters.Offset)).
+		OrderBy("id"). // Сортируем для предсказуемого порядка
+		Limit(uint64(filters.Limit)).   // Пагинация - лимит записей
+		Offset(uint64(filters.Offset)). // Пагинация - смещение
 		PlaceholderFormat(sq.Dollar)
 
+	// Добавляем фильтры только если они указаны
 	if filters.UserID != nil {
 		builder = builder.Where(sq.Eq{"user_id": *filters.UserID})
 	}
@@ -110,68 +126,95 @@ func (r *PostgresSubscriptionRepository) List(ctx context.Context, filters domai
 
 	query, args, err := builder.ToSql()
 	if err != nil {
+		slog.Error("Failed to build list query", "error", err)
 		return nil, fmt.Errorf("failed to build query: %w", err)
 	}
 
 	rows, err := r.db.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("failed to execute query: %w", err)
+		slog.Error("Failed to list subscriptions", "error", err)
+		return nil, fmt.Errorf("failed to list subscriptions: %w", err)
 	}
 	defer rows.Close()
 
-	var subs []*domain.Subscription
+	// Сканируем результаты в слайс
+	subscriptions := []*domain.Subscription{}
 	for rows.Next() {
-		var s domain.Subscription
-		if err := rows.Scan(&s.ID, &s.ServiceName, &s.Price, &s.UserID, &s.StartDate, &s.EndDate, &s.CreatedAt, &s.UpdatedAt); err != nil {
-			return nil, fmt.Errorf("failed to scan row: %w", err)
+		subscription := &domain.Subscription{}
+		err := rows.Scan(
+			&subscription.ID,
+			&subscription.ServiceName,
+			&subscription.Price,
+			&subscription.UserID,
+			&subscription.StartDate,
+			&subscription.EndDate,
+			&subscription.CreatedAt,
+			&subscription.UpdatedAt,
+		)
+		if err != nil {
+			slog.Error("Failed to scan subscription", "error", err)
+			return nil, fmt.Errorf("failed to scan subscription: %w", err)
 		}
-		subs = append(subs, &s)
+		subscriptions = append(subscriptions, subscription)
 	}
 
-	return subs, nil
+	slog.Info("Subscriptions listed", "count", len(subscriptions))
+	return subscriptions, nil
 }
 
 // Update обновляет подписку
-func (r *PostgresSubscriptionRepository) Update(ctx context.Context, id int, s *domain.Subscription) error {
+func (r *PostgresSubscriptionRepository) Update(ctx context.Context, id int, subscription *domain.Subscription) error {
+	// Создаем builder для UPDATE
 	builder := sq.Update("subscriptions").PlaceholderFormat(sq.Dollar)
 
-	if s.ServiceName != "" {
-		builder = builder.Set("service_name", s.ServiceName)
+	// Добавляем только те поля, которые нужно обновить
+	if subscription.ServiceName != "" {
+		builder = builder.Set("service_name", subscription.ServiceName)
 	}
-	if s.Price != 0 {
-		builder = builder.Set("price", s.Price)
+	if subscription.Price != 0 {
+		builder = builder.Set("price", subscription.Price)
 	}
-	if s.UserID != uuid.Nil {
-		builder = builder.Set("user_id", s.UserID)
+	if subscription.UserID != uuid.Nil {
+		builder = builder.Set("user_id", subscription.UserID)
 	}
-	if !s.StartDate.IsZero() {
-		builder = builder.Set("start_date", s.StartDate)
+	if !subscription.StartDate.IsZero() {
+		builder = builder.Set("start_date", subscription.StartDate)
 	}
-	builder = builder.Set("end_date", s.EndDate)
+
+	// EndDate может быть nil
+	builder = builder.Set("end_date", subscription.EndDate)
+
+	// Всегда обновляем updated_at
 	builder = builder.Set("updated_at", time.Now())
+
+	// Добавляем WHERE условие
 	builder = builder.Where(sq.Eq{"id": id})
 
 	query, args, err := builder.ToSql()
 	if err != nil {
-		return fmt.Errorf("failed to build update: %w", err)
+		slog.Error("Failed to build update query", "error", err, "id", id)
+		return fmt.Errorf("failed to build update query: %w", err)
 	}
 
-	res, err := r.db.ExecContext(ctx, query, args...)
+	result, err := r.db.ExecContext(ctx, query, args...)
 	if err != nil {
-		return fmt.Errorf("failed to execute update: %w", err)
+		slog.Error("Failed to update subscription", "error", err, "id", id)
+		return fmt.Errorf("failed to update subscription: %w", err)
 	}
 
-	n, err := res.RowsAffected()
+	// Проверяем, что запись была обновлена
+	rowsAffected, err := result.RowsAffected()
 	if err != nil {
-		return err
+		return fmt.Errorf("failed to get rows affected: %w", err)
 	}
-	if n == 0 {
+
+	if rowsAffected == 0 {
 		return ErrNotFound
 	}
 
+	slog.Info("Subscription updated", "id", id)
 	return nil
 }
-
 
 // Delete удаляет подписку
 func (r *PostgresSubscriptionRepository) Delete(ctx context.Context, id int) error {
@@ -180,42 +223,76 @@ func (r *PostgresSubscriptionRepository) Delete(ctx context.Context, id int) err
 		Where(sq.Eq{"id": id}).
 		PlaceholderFormat(sq.Dollar).
 		ToSql()
+
 	if err != nil {
+		slog.Error("Failed to build delete query", "error", err, "id", id)
 		return fmt.Errorf("failed to build delete query: %w", err)
 	}
 
-	res, err := r.db.ExecContext(ctx, query, args...)
+	result, err := r.db.ExecContext(ctx, query, args...)
 	if err != nil {
-		return fmt.Errorf("failed to execute delete: %w", err)
+		slog.Error("Failed to delete subscription", "error", err, "id", id)
+		return fmt.Errorf("failed to delete subscription: %w", err)
 	}
 
-	n, _ := res.RowsAffected()
-	if n == 0 {
+	// Проверяем, что запись была удалена
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("failed to get rows affected: %w", err)
+	}
+
+	if rowsAffected == 0 {
 		return ErrNotFound
 	}
+
+	slog.Info("Subscription deleted", "id", id)
 	return nil
 }
 
-
 // CalculateCost подсчитывает суммарную стоимость подписок за период
 func (r *PostgresSubscriptionRepository) CalculateCost(ctx context.Context, filters domain.CostCalculationFilters) (int, error) {
+	// Логика расчета:
+	// 1. Находим пересечение периода подписки с запрошенным периодом
+	// 2. Считаем количество месяцев в этом пересечении
+	// 3. Умножаем price на количество месяцев
+	// 4. Суммируем для всех подписок
+	
+	// LEAST(end_date, period_end) - берем меньшую дату (конец пересечения)
+	// GREATEST(start_date, period_start) - берем большую дату (начало пересечения)
+	// AGE(...) - вычисляет интервал между датами
+	// EXTRACT(year FROM age) * 12 + EXTRACT(month FROM age) + 1 - количество месяцев
+	
 	builder := sq.
 		Select(`
-			COALESCE(SUM(
-				price * GREATEST(
-					DATE_PART('month', LEAST($1, COALESCE(end_date, $1)) - GREATEST(start_date, $2)) + 1,
-					0
-				)
-			), 0)
+			COALESCE(
+				SUM(
+					price * GREATEST(
+						EXTRACT(year FROM AGE(
+							LEAST(COALESCE(end_date, ?), ?),
+							GREATEST(start_date, ?)
+						))::INTEGER * 12 + 
+						EXTRACT(month FROM AGE(
+							LEAST(COALESCE(end_date, ?), ?),
+							GREATEST(start_date, ?)
+						))::INTEGER + 1,
+						0
+					)
+				),
+				0
+			) as total_cost
 		`).
 		From("subscriptions").
+		// Подписка активна в периоде если:
+		// 1. Началась до или во время конца периода
 		Where(sq.LtOrEq{"start_date": filters.EndDate}).
+		// 2. Не закончилась или закончилась после начала периода
 		Where(sq.Or{
 			sq.Expr("end_date IS NULL"),
 			sq.GtOrEq{"end_date": filters.StartDate},
 		}).
 		PlaceholderFormat(sq.Dollar)
 
+	// Добавляем фильтры если указаны
 	if filters.UserID != nil {
 		builder = builder.Where(sq.Eq{"user_id": *filters.UserID})
 	}
@@ -223,18 +300,35 @@ func (r *PostgresSubscriptionRepository) CalculateCost(ctx context.Context, filt
 		builder = builder.Where(sq.Eq{"service_name": *filters.ServiceName})
 	}
 
+	// Строим запрос
 	query, args, err := builder.ToSql()
 	if err != nil {
+		slog.Error("Failed to build cost calculation query", "error", err)
 		return 0, fmt.Errorf("failed to build query: %w", err)
 	}
 
-	args = append([]interface{}{filters.EndDate, filters.StartDate}, args...)
+	// Заменяем плейсхолдеры на реальные значения
+	// В SELECT у нас 6 плейсхолдеров (?, ?, ?, ?, ?, ?)
+	// Все они ссылаются на filters.EndDate и filters.StartDate
+	dateArgs := []interface{}{
+		filters.EndDate,   // ? для COALESCE(end_date, ?)
+		filters.EndDate,   // ? для LEAST(..., ?)
+		filters.StartDate, // ? для GREATEST(..., ?)
+		filters.EndDate,   // ? для второго COALESCE(end_date, ?)
+		filters.EndDate,   // ? для второго LEAST(..., ?)
+		filters.StartDate, // ? для второго GREATEST(..., ?)
+	}
+	
+	// Объединяем с аргументами от WHERE условий
+	finalArgs := append(dateArgs, args...)
 
-	var total int
-	if err := r.db.QueryRowContext(ctx, query, args...).Scan(&total); err != nil {
-		return 0, fmt.Errorf("failed to execute query: %w", err)
+	var totalCost int
+	err = r.db.QueryRowContext(ctx, query, finalArgs...).Scan(&totalCost)
+	if err != nil {
+		slog.Error("Failed to calculate cost", "error", err)
+		return 0, fmt.Errorf("failed to calculate cost: %w", err)
 	}
 
-	return total, nil
+	slog.Info("Cost calculated", "total_cost", totalCost, "period_start", filters.StartDate, "period_end", filters.EndDate)
+	return totalCost, nil
 }
-
