@@ -19,6 +19,11 @@ import (
 	_ "subscription-service/docs" // для swagger
 )
 
+// @title Subscription Service API
+// @version 1.0
+// @description REST API for managing user subscriptions
+// @host localhost:8080
+// @BasePath /api/v1
 func main() {
 	// 1. Загружаем конфигурацию
 	cfg, err := config.Load(os.Getenv("CONFIG_PATH"))

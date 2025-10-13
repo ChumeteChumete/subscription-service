@@ -55,6 +55,17 @@ func respondWithJSON(w http.ResponseWriter, code int, payload interface{}) {
 	w.Write(response)
 }
 
+// Create godoc
+// @Summary Create subscription
+// @Description Create a new subscription
+// @Tags subscriptions
+// @Accept json
+// @Produce json
+// @Param subscription body domain.CreateSubscriptionRequest true "Subscription data"
+// @Success 201 {object} domain.Subscription
+// @Failure 400 {object} ErrorResponse
+// @Failure 500 {object} ErrorResponse
+// @Router /subscriptions [post]
 func (h *SubscriptionHandler) Create(w http.ResponseWriter, r *http.Request) {
 	var req domain.CreateSubscriptionRequest
 
@@ -83,6 +94,16 @@ func (h *SubscriptionHandler) Create(w http.ResponseWriter, r *http.Request) {
 	respondWithJSON(w, http.StatusCreated, subscription)
 }
 
+// GetByID godoc
+// @Summary Get subscription by ID
+// @Description Get subscription details by ID
+// @Tags subscriptions
+// @Produce json
+// @Param id path int true "Subscription ID"
+// @Success 200 {object} domain.Subscription
+// @Failure 404 {object} ErrorResponse
+// @Failure 500 {object} ErrorResponse
+// @Router /subscriptions/{id} [get]
 func (h *SubscriptionHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 	// Получаем ID из URL параметра
 	idStr := chi.URLParam(r, "id")
@@ -106,6 +127,19 @@ func (h *SubscriptionHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 	respondWithJSON(w, http.StatusOK, subscription)
 }
 
+// List godoc
+// @Summary List subscriptions
+// @Description Get list of subscriptions with optional filters
+// @Tags subscriptions
+// @Produce json
+// @Param user_id query string false "Filter by user ID (UUID)"
+// @Param service_name query string false "Filter by service name"
+// @Param limit query int false "Limit (default 10)"
+// @Param offset query int false "Offset (default 0)"
+// @Success 200 {array} domain.Subscription
+// @Failure 400 {object} ErrorResponse
+// @Failure 500 {object} ErrorResponse
+// @Router /subscriptions [get]
 func (h *SubscriptionHandler) List(w http.ResponseWriter, r *http.Request) {
 	// Парсим query параметры
 	filters := domain.SubscriptionFilters{}
@@ -157,6 +191,19 @@ func (h *SubscriptionHandler) List(w http.ResponseWriter, r *http.Request) {
 	respondWithJSON(w, http.StatusOK, subscriptions)
 }
 
+// Update godoc
+// @Summary Update subscription
+// @Description Update subscription by ID
+// @Tags subscriptions
+// @Accept json
+// @Produce json
+// @Param id path int true "Subscription ID"
+// @Param subscription body domain.UpdateSubscriptionRequest true "Updated subscription data"
+// @Success 200 {object} domain.Subscription
+// @Failure 400 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Failure 500 {object} ErrorResponse
+// @Router /subscriptions/{id} [put]
 func (h *SubscriptionHandler) Update(w http.ResponseWriter, r *http.Request) {
 	// Получаем ID из URL
 	idStr := chi.URLParam(r, "id")
@@ -195,6 +242,15 @@ func (h *SubscriptionHandler) Update(w http.ResponseWriter, r *http.Request) {
 	respondWithJSON(w, http.StatusOK, subscription)
 }
 
+// Delete godoc
+// @Summary Delete subscription
+// @Description Delete subscription by ID
+// @Tags subscriptions
+// @Param id path int true "Subscription ID"
+// @Success 204 "No Content"
+// @Failure 404 {object} ErrorResponse
+// @Failure 500 {object} ErrorResponse
+// @Router /subscriptions/{id} [delete]
 func (h *SubscriptionHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	// Получаем ID из URL
 	idStr := chi.URLParam(r, "id")
@@ -218,6 +274,19 @@ func (h *SubscriptionHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// CalculateCost godoc
+// @Summary Calculate total cost
+// @Description Calculate total cost of subscriptions for a period
+// @Tags subscriptions
+// @Produce json
+// @Param user_id query string false "Filter by user ID (UUID)"
+// @Param service_name query string false "Filter by service name"
+// @Param start_date query string true "Period start date (MM-YYYY)"
+// @Param end_date query string true "Period end date (MM-YYYY)"
+// @Success 200 {object} domain.CostCalculationResponse
+// @Failure 400 {object} ErrorResponse
+// @Failure 500 {object} ErrorResponse
+// @Router /subscriptions/cost [get]
 func (h *SubscriptionHandler) CalculateCost(w http.ResponseWriter, r *http.Request) {
 	filters := domain.CostCalculationFilters{}
 
